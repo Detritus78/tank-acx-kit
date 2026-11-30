@@ -8,7 +8,7 @@ It does not fork Tank. It is a small layer (`acx.lua`), a creature catalog made 
 (`acxweak.lua`), and a script (`patch_tank.py`) that applies both to an untouched copy of Tank. When Dereth releases
 a new Tank you run the script again.
 
-This project is not affiliated with Dereth. Tank is theirs, under the MIT licence.
+This project is not affiliated with Dereth. Tank is theirs, under the MIT license.
 
 Tested with Tank 0.3.0 on Pyreal 0.4.1. The kit also builds against Tank 0.4.0.
 
@@ -156,8 +156,8 @@ it. If Tank feels slow to react and there are no errors, raise it. Then build ag
 | `patch_tank.py` | Applies the kit to an untouched Tank and installs it |
 | `test_acx.lua`, `test_weak.lua` | The tests and their fixed sample catalog |
 
-## Licence
+## License
 
-The kit's code is under the MIT licence (see `LICENSE`). Tank is Dereth's, also MIT; the ready-built download
-carries their licence text. `acxweak.lua` is data generated from a server's world database, which for Project ACX is
+The kit's code is under the MIT license (see `LICENSE`). Tank is Dereth's, also MIT; the ready-built download
+carries their license text. `acxweak.lua` is data generated from a server's world database, which for Project ACX is
 built on ACEmulator's world data.
