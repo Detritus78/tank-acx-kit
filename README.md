@@ -31,7 +31,7 @@ Weapon setting, as before.
 
 ## How it knows the monsters
 
-It carries a list of the game's standard monsters with their resistances and armor, the same idea as VTank's
+It carries a list of the standard monsters you can fight (about 4,600) with their resistances and armor, the same idea as VTank's
 built-in list. It scores each of your weapons against the monster by the server's own damage rules: rends and
 cleaves, critical rolls and imbues, slayers, and weapon buffs such as Blood Drinker and Spirit Thirst.
 

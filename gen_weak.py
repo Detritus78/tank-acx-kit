@@ -21,8 +21,8 @@ A creature's profile is a string of digits:
                   cleaves and vulnerabilities the resistance
     the rest      its creature type (PropertyInt 2), which a slayer weapon is matched against; 0 when it has none
 in the order slash pierce blunt cold fire acid lightning nether. Creatures of one profile share it (`p`), each
-creature naming its profile by number (`c`). Creatures with no resistance and no armor in the data (NPCs, props)
-are left out.
+creature naming its profile by number (`c`). Only what is fought is listed: creatures that cannot be attacked (NPCs,
+markers), those with no resistance and no armor in the data, and practice dummies are left out.
 
 Also in a catalog: `rules` (--rules: where the server's weapon rules differ from stock ACEmulator's; see acx.lua,
 "Server rules"); `buff`, the spells that raise a weapon's hit and by how much (d: damage, Blood Drinker and Blood
@@ -42,8 +42,12 @@ select w.class_Id, ifnull((select avg(base_Armor) from weenie_properties_body_pa
  ifnull((select group_concat(concat(f.type,':',f.value)) from weenie_properties_float f where f.object_Id=w.class_Id and f.type in (%s)),''),
  ifnull((select value from weenie_properties_int i where i.object_Id=w.class_Id and i.type=2),0),
  ifnull((select value from weenie_properties_string s where s.object_Id=w.class_Id and s.type=1),'')
-from weenie w where w.type in (10,15,71);
+from weenie w where w.type in (10,15,71)
+ and not exists (select 1 from weenie_properties_bool b where b.object_Id=w.class_Id and b.type=19 and b.value=0);
 """ % ','.join(map(str, RES + ARM))
+# Only what is fought belongs in a catalog. Left out: creatures that cannot be attacked (PropertyBool 19, Attackable,
+# set false: NPCs, markers), creatures with no resistance and no armor in the data, and practice dummies (by name).
+NOT_FOUGHT = re.compile(r'\bdummy\b', re.I)
 SLAYER_SQL = "select object_Id, value from weenie_properties_float where type=138 and value>0 order by object_Id;"
 # The spells that raise a weapon's hit while they are on its wielder or on it: damage (Blood Drinker, Blood Thirst:
 # PropertyInt 44 and 360), a caster's elemental damage (Spirit Drinker, Spirit Thirst: PropertyFloat 152 and 170) and a
@@ -84,8 +88,8 @@ def read_database():
     for cols in query(ARGS.world, SQL):
         wcid, armor, floats, ctype, name = (cols + ['', ''])[:5]
         f = {int(k): float(v) for k, v in (p.split(':') for p in floats.split(',') if p)}
-        if not f and float(armor) == 0:
-            continue                      # no resistance and no armor in the data: an NPC or a prop, not fought
+        if (not f and float(armor) == 0) or NOT_FOUGHT.search(name):
+            continue                      # nothing to go by, or a practice dummy
         res = ''.join('%03d' % min(999, max(0, round(f.get(r, 1.0) * 100))) for r in RES)
         arm = ''.join('%04d' % min(9999, max(0, round(float(armor) * f.get(a, 1.0)))) for a in ARM)
         rows[int(wcid)] = res + arm + str(int(ctype))
