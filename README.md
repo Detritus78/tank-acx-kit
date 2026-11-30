@@ -31,15 +31,21 @@ Weapon setting, as before.
 
 ## How it knows the monsters
 
-It carries a list of the standard monsters you can fight (about 4,600) with their resistances and armor, the same idea as VTank's
-built-in list. It scores each of your weapons against the monster by the server's own damage rules: rends and
+It carries a list of the standard monsters you can fight (about 4,600) with their resistances and armor, the same
+idea as VTank's built-in list. It scores each of your weapons against the monster by the server's own damage rules: rends and
 cleaves, critical rolls and imbues, slayers, and weapon buffs such as Blood Drinker and Spirit Thirst.
 
 A monster that is not on the list (a server's custom creature) is still fought with the best weapon by what the
 weapon itself has; only the weakness part is missing for that monster.
 
 Servers with custom monsters can add them. That is a job for the server's admin, done once, and players then get
-it in the same download: see [SERVERS.md](SERVERS.md). Project ACX's are already included.
+it in the same download: see [SERVERS.md](SERVERS.md). Project ACX's rules and range monsters are already included.
+
+## Status
+
+Played and confirmed so far: the time-budget fix, weapon choice with thrown weapons and bombs, and the shield. The
+rest (melee and bow buffs, casters and spell elements, corpse matching) is covered by the kit's tests but is new in
+play. Please report what you find in the repository's issues.
 
 ## More
 

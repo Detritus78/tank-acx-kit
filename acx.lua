@@ -17,7 +17,7 @@
 --      is counted. When a task has done LIMIT units since it last waited, it pauses to the next frame
 --      (`task.sleep(0)`, a new entry with a new 4 ms) and carries on. Where the code may not pause (an event
 --      handler, a sort's comparison) it runs straight through, as it always did.
---   3. Telemetry. `tank-acx.txt` in Tank's data folder: per quarter minute, the ticks, the pauses, the most work
+--   3. Telemetry. `tank-acx-<Character>.txt` in Tank's data folder: per quarter minute, the ticks, the pauses, the most work
 --      between two pauses and the host calls saved, so the limit can be set from what happened, not guessed.
 
 local M = {}

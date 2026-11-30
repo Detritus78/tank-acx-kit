@@ -23,7 +23,11 @@ also covers "My Server Test". The command writes `acxweak_my_server.lua` and add
 how many creatures are your own and how many differ from the standard list.
 
 It reads these tables: `weenie`, `weenie_properties_float`, `weenie_properties_int`, `weenie_properties_string`,
-`weenie_properties_body_part` and `spell`. Run it again when your creature or spell data changes.
+`weenie_properties_bool`, `weenie_properties_body_part` and `spell`. Run it again when your creature or spell data
+changes.
+
+Only what is fought is listed. Creatures that cannot be attacked (NPCs, markers), creatures with no resistance and
+no armor in the data, and practice dummies are left out.
 
 To get it to your players, either send the two files as a pull request to this repository, so they ship in the
 standard download, or build Tank yourself (see [DETAILS.md](DETAILS.md)) and hand out your build.
