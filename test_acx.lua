@@ -348,7 +348,7 @@ check("Project ACX: an ignore-all-armor weapon leaves 15% of the armor", A.rules
 	and near(A.score(golem, no_armor), 0.5 * (K / (70 * 0.15 + K)) * sword_var))
 require = function(name) if name == "acxweak" then local w = dofile("test_weak.lua"); w.rules = nil; return w end return real_require(name) end
 local stock = dofile("acx.lua")
-check("stock ACE: no bombs, armor ignored outright", stock.rules.bombs == nil and stock.rules.cleave_as_is == false
+check("stock ACE: no bombs, armor ignored outright", stock.rules.bombs == nil and stock.rules.armor_cleave_as_is == false
 	and near(stock.score(golem, no_armor), 0.5 * sword_var))
 run(function()
 	local f = stock.facts(weapon(500))

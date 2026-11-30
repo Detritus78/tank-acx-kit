@@ -287,14 +287,14 @@ if not okw or type(WEAK) ~= "table" or WEAK.v ~= 2 then
 end
 -- Server rules: where servers built on ACE differ in what a weapon does. The catalog carries the server's
 -- (gen_weak.py --server), so a port to another server changes no code here. The defaults are stock ACE's.
---   cleave_as_is       an Armor Cleaving value under 1 is the share of armor left (Project ACX's loot roll, 0.625).
+--   armor_cleave_as_is       an Armor Cleaving value under 1 is the share of armor left (Project ACX's loot roll, 0.625).
 --                      Stock ACE reads no value: its cleaving weapons leave 1 - (0.1 + 0.05 x their highest spell level)
 --   ignore_all_armor   the share of armor an "ignore all armor" weapon leaves: 0 in stock ACE, 0.15 on Project ACX
 --   loot_slayer        the multiplier of a slayer weapon whose kind the catalog does not list (a loot roll)
 --   bombs              Project ACX's Alchemist bombs, { first =, last = } weenie numbers, { nether = } the one that
 --                      leaves Imperil, { skill = } their attack skill's number, { tier = } the data property that
 --                      tells the loot tier; nil where the server has none
-local RULES = { cleave_as_is = false, ignore_all_armor = 0, loot_slayer = 1.3, bombs = nil }
+local RULES = { armor_cleave_as_is = false, ignore_all_armor = 0, loot_slayer = 1.3, bombs = nil }
 for k, v in pairs(type(WEAK.rules) == "table" and WEAK.rules or {}) do
 	RULES[k] = v
 end
@@ -839,7 +839,7 @@ function M.facts(w)
 	f.crit, f.critx = floats[147], floats[136]
 	local cleave = floats[155]
 	if cleave ~= nil then
-		if cleave < 1 and RULES.cleave_as_is then
+		if cleave < 1 and RULES.armor_cleave_as_is then
 			f.cleave = cleave
 		else
 			-- the game's own cleaving weapons: by the highest level among the weapon's spells (GetArmorCleavingMod)

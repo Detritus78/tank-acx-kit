@@ -50,7 +50,7 @@ SETTING_SQL = "select value from config_properties_long where `key`='acx_alchemi
 # What differs between servers in how a weapon works, for acx.lua's "Server rules" (the defaults there are stock ACE's).
 RULES = {
     'ace': '',
-    'acx': 'cleave_as_is=true,ignore_all_armor=0.15,loot_slayer=1.3,bombs={first=900890,last=900897,skill=38,tier=30004},',
+    'acx': 'armor_cleave_as_is=true,ignore_all_armor=0.15,loot_slayer=1.3,bombs={first=900890,last=900897,skill=38,tier=30004},',
 }
 ARGS = None
 

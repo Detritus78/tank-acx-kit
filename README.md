@@ -84,10 +84,14 @@ server changed any of these, add an entry of your own to `RULES` in `gen_weak.py
 
 | Rule | Stock ACE | Project ACX | Where the server decides it |
 |---|---|---|---|
-| `cleave_as_is` | false: an armor-cleaving weapon leaves 1 - (0.1 + 0.05 x its highest spell level) of the armor | true: a value under 1 is the share of armor left | `WorldObject.GetArmorCleavingMod` |
+| `armor_cleave_as_is` | false: an armor-cleaving weapon leaves 1 - (0.1 + 0.05 x its highest spell level) of the armor | true: a value under 1 is the share of armor left | `WorldObject.GetArmorCleavingMod` |
 | `ignore_all_armor` | 0: armor is not looked at | 0.15 of the armor is left | `DamageEvent` |
 | `loot_slayer` | 1.3, used only for a slayer weapon the catalog does not list | 1.3 | `SlayerDamageBonus` |
 | `bombs` | none | the Alchemist's bombs (custom items) | Project ACX only |
+
+These rules are only the places where the two servers differ. `armor_cleave_as_is` is about Armor Cleaving alone,
+the fixed armor property on a weapon. Armor Rending (the imbue), the elemental rends, and elemental cleaving such as
+fire cleaving work the same on both servers, so they need no rule; all of them are counted in the scoring below.
 
 **3. Build** with `patch_tank.py` as above.
 
