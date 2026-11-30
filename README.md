@@ -4,7 +4,8 @@ A patched build of [Dereth's](https://github.com/dereth-network/dereth) Tank, th
 client for Asheron's Call. Download it, drop it in, play. It works on any server built on ACEmulator, with nothing
 to set up.
 
-This project is not affiliated with Dereth. Tank is theirs, under the MIT license.
+This project is not affiliated with Dereth. Tank is published by them under the MIT license; they describe it as a
+macro "in the manner of VTank".
 
 ## Install
 
@@ -52,4 +53,5 @@ play. Please report what you find in the repository's issues.
 - [DETAILS.md](DETAILS.md): how a weapon is scored, the log files, tuning, and building the kit yourself.
 - [SERVERS.md](SERVERS.md): for server admins, adding a server's own monsters and rules.
 
-The kit's code is under the MIT license. Tank is Dereth's, also MIT; the download carries their license text.
+The kit's code is under the MIT license. Tank is published by Dereth, also under MIT; the download carries their
+license text.
