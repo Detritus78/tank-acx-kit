@@ -29,7 +29,15 @@ bit32 = bit32 or { band = function(a, b) return a & b end, bor = function(a, b) 
 local real_require = require
 -- The layer is tested against a small fixed catalog (test_weak.lua), not the server's: the arithmetic is what is
 -- checked, and it must not start failing because a monster was rebalanced or the catalog is another server's.
-require = function(name) if name == "acxweak" then return dofile("test_weak.lua") end return real_require(name) end
+local world_name = "Project ACX Preview"
+session = { info = function() hostcalls = hostcalls + 1; return { world = world_name, phase = "in_world" } end }
+require = function(name)
+	if name == "acxweak" then return dofile("test_weak.lua") end
+	if name == "acxservers" then return { "acxweak_test", "acxweak_missing" } end
+	if name == "acxweak_test" then return dofile("test_weak_server.lua") end
+	if name == "acxweak_missing" then error("no such module") end
+	return real_require(name)
+end
 local A = dofile("acx.lua")
 local fails = 0
 local function check(name, cond, extra) if cond then print("ok   " .. name) else fails = fails + 1; print("FAIL " .. name .. (extra and (": " .. tostring(extra)) or "")) end end
@@ -341,32 +349,63 @@ check("a bow: arrow, elemental bonus and Blood Drinker, times the modifier", it.
 local unseen = A.facts(setmetatable({ id = 505 }, { __index = function(o, k) if k == "appraisal" then return function() return nil end end if k == "int" or k == "float" or k == "did" then return function() return nil end end return ({ class = "MeleeWeapon", wcid = 1 })[k] end }))
 check("outside a task nothing is asked, and nothing kept", appraisals == 6 and unseen.damage == 0, appraisals)
 
--- 7c2. server rules: Project ACX's (the fixed catalog's) against stock ACE's (a second copy of the layer without them)
+-- 7c2. one build for every server: the standard catalog everywhere, a server's own where the world's name begins
+-- with its name
 local no_armor = { kind = "melee", damage = 0x2, imbued = 0x80000000, var = 0.4, skill = 44 }
 skills({ [44] = 300 })
-check("Project ACX: an ignore-all-armor weapon leaves 15% of the armor", A.rules.ignore_all_armor == 0.15
+local wname, own_name = A.world()
+check("the world is known by its name, and its catalog by how the name begins", wname == "Project ACX Preview" and own_name == "Project ACX")
+check("Project ACX: an ignore-all-armor weapon leaves 15% of the armor", A.rules().ignore_all_armor == 0.15
 	and near(A.score(golem, no_armor), 0.5 * (K / (70 * 0.15 + K)) * sword_var))
-require = function(name) if name == "acxweak" then local w = dofile("test_weak.lua"); w.rules = nil; return w end return real_require(name) end
-local stock = dofile("acx.lua")
-check("stock ACE: no bombs, armor ignored outright", stock.rules.bombs == nil and stock.rules.armor_cleave_as_is == false
-	and near(stock.score(golem, no_armor), 0.5 * sword_var))
+props[6].wcid = 900001
+local custom = A.wrap(object(6))
+local cc = A.creature(custom)
+check("a creature of the server's own is known there", cc ~= nil and cc.res[5] == 2 and cc.arm[1] == 100 and cc.kind == 77, cc and cc.kind)
+check("and the standard creatures as well", A.creature(golem) ~= nil and A.creature(golem).kind == 13)
+wprops[507] = { class = "MeleeWeapon", wcid = 777, name = "Server Sword", xi = { [34] = 30 }, xf = { [11] = 0.5 },
+	app = { ints = { [45] = 0x1, [166] = 13 }, floats = {}, spells = { 99001, 2586 } } }
 run(function()
-	local f = stock.facts(weapon(500))
+	local f = A.facts(weapon(507))
+	check("a server's own spell and slayer figures are used beside the standard ones", f.own.d[99001] == 5 and f.own.d[625] == 4 and f.slayerx == 2, f.slayerx)
+end)
+world_name = "Some Other Server"; frame_time = frame_time + 11
+wname, own_name = A.world()
+check("another server: the standard catalog and stock rules", wname == "Some Other Server" and own_name == nil and A.rules().bombs == nil
+	and A.rules().armor_cleave_as_is == false and A.creature(golem) ~= nil and A.creature(custom) == nil)
+check("stock ACE: armor is ignored outright", near(A.score(golem, no_armor), 0.5 * sword_var))
+run(function()
+	local f = A.facts(weapon(500))
 	check("stock ACE: a weenie in Project ACX's bomb range is a plain thrown weapon", f.bomb == nil and f.kind == "missile" and f.top == 40)
-	f = stock.facts(weapon(501))
+	f = A.facts(weapon(501))
 	check("stock ACE: armor cleaving goes by the weapon's spell level, not its value", near(f.cleave, 0.9), f.cleave)
+end)
+world_name = nil; frame_time = frame_time + 11
+check("before a world is entered: the standard catalog and stock rules", A.rules().bombs == nil and A.creature(golem) ~= nil)
+world_name = "Project ACX"; frame_time = frame_time + 11
+run(function()
+	local f = A.facts(weapon(500))
+	check("back on Project ACX the weapons are read anew, by its rules", f.bomb == true and A.rules().bombs ~= nil)
 end)
 
 -- 7d. the generated catalog, whatever server it was made from: its shape, not its figures
-local real = dofile("acxweak.lua")
-local bad, creatures = 0, 0
-for _, n in pairs(real.c) do
-	creatures = creatures + 1
-	local p = real.p[n]
-	if type(p) ~= "string" or #p < 57 or p:find("%D") ~= nil then bad = bad + 1 end
+local function well_formed(cat)
+	local bad, creatures = 0, 0
+	for _, n in pairs(cat.c) do
+		creatures = creatures + 1
+		local p = cat.p[n]
+		if type(p) ~= "string" or #p < 57 or p:find("%D") ~= nil then bad = bad + 1 end
+	end
+	return cat.v == 2 and bad == 0 and type(cat.buff) == "table" and type(cat.buff.d) == "table" and type(cat.slayer) == "table", creatures
 end
-check("the generated catalog is well formed", real.v == 2 and creatures > 0 and bad == 0 and type(real.buff) == "table" and type(real.buff.d) == "table"
-	and type(real.slayer) == "table" and type(real.imperil) == "number", creatures .. " creatures, " .. bad .. " bad")
+local real = dofile("acxweak.lua")
+local fine, creatures = well_formed(real)
+check("the standard catalog is well formed", fine and creatures > 1000, creatures .. " creatures")
+local listed = 0
+for _, name in ipairs(dofile("acxservers.lua")) do
+	local cat = dofile(name .. ".lua")
+	listed = listed + 1
+	check("a server's own catalog is well formed: " .. name, (well_formed(cat)) and type(cat.world) == "string" and cat.world ~= "" and type(cat.rules) == "table")
+end
 
 -- 8. the report
 frame_time = frame_time + 20; A.tick()

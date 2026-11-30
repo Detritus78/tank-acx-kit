@@ -283,30 +283,100 @@ end
 -- choice moves as the character grows. Among weapons of one kind the score is times the weapon's average hit.
 local okw, WEAK = pcall(require, "acxweak")
 if not okw or type(WEAK) ~= "table" or WEAK.v ~= 2 then
-	WEAK = { v = 2, imperil = 75, slayer = {}, p = {}, c = {} }
+	WEAK = { v = 2, slayer = {}, buff = {}, p = {}, c = {} }
 end
--- Server rules: where servers built on ACE differ in what a weapon does. The catalog carries the server's
--- (gen_weak.py --server), so a port to another server changes no code here. The defaults are stock ACE's.
---   armor_cleave_as_is       an Armor Cleaving value under 1 is the share of armor left (Project ACX's loot roll, 0.625).
---                      Stock ACE reads no value: its cleaving weapons leave 1 - (0.1 + 0.05 x their highest spell level)
---   ignore_all_armor   the share of armor an "ignore all armor" weapon leaves: 0 in stock ACE, 0.15 on Project ACX
---   loot_slayer        the multiplier of a slayer weapon whose kind the catalog does not list (a loot roll)
---   bombs              Project ACX's Alchemist bombs, { first =, last = } weenie numbers, { nether = } the one that
---                      leaves Imperil, { skill = } their attack skill's number, { tier = } the data property that
---                      tells the loot tier; nil where the server has none
-local RULES = { armor_cleave_as_is = false, ignore_all_armor = 0, loot_slayer = 1.3, bombs = nil }
-for k, v in pairs(type(WEAK.rules) == "table" and WEAK.rules or {}) do
-	RULES[k] = v
+-- acxweak.lua is the standard catalog: the game's own creatures and spells, as every server built on ACEmulator has
+-- them. A server with creatures, spells or rules of its own adds a small catalog of what differs there
+-- (gen_weak.py --world-name), named in acxservers.lua. The one whose name the world's name begins with is used, so
+-- one build serves every server and the player sets nothing.
+local SERVERS = {}
+do
+	local ok, names = pcall(require, "acxservers")
+	for _, name in ipairs(ok and type(names) == "table" and names or {}) do
+		local ok2, cat = pcall(require, name)
+		if ok2 and type(cat) == "table" and cat.v == 2 and type(cat.world) == "string" and cat.world ~= "" then
+			table.insert(SERVERS, cat)
+		end
+	end
 end
-local BOMBS = type(RULES.bombs) == "table" and RULES.bombs or nil
-M.rules = RULES
 
--- The spells that raise a weapon's hit, by spell number, each with what it adds: d, damage (Blood Drinker, Blood
--- Thirst); e, a caster's elemental damage (Spirit Drinker, Spirit Thirst); m, a launcher's modifier.
-local BUFF = type(WEAK.buff) == "table" and WEAK.buff or {}
+-- Server rules: where servers differ in what a weapon does. A server's own catalog carries its rules; these are
+-- stock ACEmulator's.
+--   armor_cleave_as_is   an Armor Cleaving value under 1 is the share of armor left (Project ACX's loot roll, 0.625).
+--                        Stock ACE reads no value: a cleaving weapon leaves 1 - (0.1 + 0.05 x its highest spell level)
+--   ignore_all_armor     the share of armor an "ignore all armor" weapon leaves: 0 in stock ACE, 0.15 on Project ACX
+--   loot_slayer          the multiplier of a slayer weapon whose kind the catalog does not list (a loot roll)
+--   bombs                Project ACX's Alchemist bombs: { first =, last = } their weenie numbers, { skill = } their
+--                        attack skill's number, { tier = } the data property that tells the loot tier; nil elsewhere
+local STOCK = { armor_cleave_as_is = false, ignore_all_armor = 0, loot_slayer = 1.3 }
 local KINDS = { "d", "e", "m" }
-for _, k in ipairs(KINDS) do
-	BUFF[k] = BUFF[k] or {}
+
+-- The server the character is on: `own`, its own catalog or nil; `rules`; `bombs`. Looked up every ten seconds
+-- (a client can leave one world for another).
+local here = { at = -100, world = false, own = nil, rules = STOCK, bombs = nil }
+local forget = nil   -- set where weapons' facts are kept: they are read by the rules
+local function server()
+	local t = now()
+	if t >= here.at and t - here.at < 10 then
+		return here
+	end
+	here.at = t
+	work = work + HOST
+	local ok, info = pcall(function()
+		return session.info()
+	end)
+	local world = ok and type(info) == "table" and type(info.world) == "string" and info.world or nil
+	if world ~= here.world then
+		here.world, here.own = world, nil
+		local low = world ~= nil and string.lower(world) or nil
+		for _, cat in ipairs(SERVERS) do
+			local name = string.lower(cat.world)
+			if low ~= nil and string.sub(low, 1, #name) == name then
+				here.own = cat
+			end
+		end
+		local r = {}
+		local function take(from)
+			if type(from) == "table" then
+				for k, v in pairs(from) do
+					r[k] = v
+				end
+			end
+		end
+		take(STOCK)
+		take(WEAK.rules)
+		take(here.own ~= nil and here.own.rules or nil)
+		here.rules = r
+		here.bombs = type(r.bombs) == "table" and r.bombs or nil
+		if forget ~= nil then
+			forget()
+		end
+	end
+	return here
+end
+function M.rules()
+	return server().rules
+end
+function M.world()
+	local s = server()
+	return s.world, s.own ~= nil and s.own.world or nil
+end
+
+-- What spell `id` adds to a weapon's hit, of kind `k`: d, damage (Blood Drinker, Blood Thirst); e, a caster's
+-- elemental damage (Spirit Drinker, Spirit Thirst); m, a launcher's modifier. The server's own figure where it has one.
+local function buff_of(k, id)
+	local own = server().own
+	local v = own ~= nil and type(own.buff) == "table" and type(own.buff[k]) == "table" and own.buff[k][id] or nil
+	if v == nil then
+		v = type(WEAK.buff) == "table" and type(WEAK.buff[k]) == "table" and WEAK.buff[k][id] or nil
+	end
+	return v ~= nil and v > 0 and v or nil
+end
+-- The multiplier of slayer weapon `wcid`, where a catalog lists it.
+local function slayer_of(wcid)
+	local own = server().own
+	local v = own ~= nil and type(own.slayer) == "table" and own.slayer[wcid] or nil
+	return v or (type(WEAK.slayer) == "table" and WEAK.slayer[wcid]) or nil
 end
 local BITS = { 0x1, 0x2, 0x4, 0x8, 0x10, 0x20, 0x40, 0x400 }          -- slash pierce blunt cold fire acid lightning nether
 local REND = { 0x8, 0x10, 0x20, 0x80, 0x200, 0x40, 0x100, 0x4000 }     -- the rending imbue of each, in that order
@@ -315,18 +385,18 @@ local ANY = 0x47F
 local CRITICAL_STRIKE, CRIPPLING_BLOW, ARMOR_RENDING, ALWAYS_CRITICAL, IGNORE_ALL_ARMOR = 0x1, 0x2, 0x4, 0x40000000, 0x80000000
 M.TYPES = NAMES
 
--- What the catalog holds of creature `o`: { res = its resistance by type, arm = its armor by type, kind = its
--- creature type }, or nil when it is not in the catalog.
-local profiles = {}
-function M.creature(o)
-	local w = o ~= nil and o.wcid or nil
-	local n = w ~= nil and WEAK.c[w] or nil
-	if n == nil then
-		return nil
+-- What the catalogs hold of creature `o`: { res = its resistance by type, arm = its armor by type, kind = its
+-- creature type }, or nil when neither has it. The server's own catalog comes first.
+local profiles = setmetatable({}, { __mode = "k" })   -- catalog -> its profiles read so far, by number
+local function profile(cat, n)
+	local read = profiles[cat]
+	if read == nil then
+		read = {}
+		profiles[cat] = read
 	end
-	local p = profiles[n]
+	local p = read[n]
 	if p == nil then
-		local s = WEAK.p[n]
+		local s = cat.p[n]
 		p = false
 		if type(s) == "string" and #s >= 57 then
 			p = { res = {}, arm = {}, kind = tonumber(string.sub(s, 57)) or 0 }
@@ -335,9 +405,22 @@ function M.creature(o)
 				p.arm[i] = tonumber(string.sub(s, 21 + i * 4, 24 + i * 4)) or 0
 			end
 		end
-		profiles[n] = p
+		read[n] = p
 	end
 	return p or nil
+end
+function M.creature(o)
+	local w = o ~= nil and o.wcid or nil
+	if w == nil then
+		return nil
+	end
+	local own = server().own
+	local n = own ~= nil and type(own.c) == "table" and own.c[w] or nil
+	if n ~= nil and type(own.p) == "table" then
+		return profile(own, n)
+	end
+	n = type(WEAK.c) == "table" and WEAK.c[w] or nil
+	return n ~= nil and profile(WEAK, n) or nil
 end
 -- A creature the catalog does not have: nothing resisted, no armor, no type. Weapons are still told apart by what
 -- they are.
@@ -402,7 +485,8 @@ end
 -- The base skill weapon `f` strikes with, for damage type number `i`, and the kind of its imbue formulas.
 local function skill_of(f, i)
 	if f.bomb then
-		return base_skill(BOMBS ~= nil and BOMBS.skill or 47), "missile"
+		local bombs = server().bombs
+		return base_skill(bombs ~= nil and bombs.skill or 47), "missile"
 	elseif f.kind == "magic" then
 		return base_skill(i == 8 and 43 or 34), "magic"
 	elseif f.kind == "missile" then
@@ -447,7 +531,7 @@ local function player_auras()
 		for _, e in ipairs(game.player.enchantments or {}) do
 			local id = e.spell
 			for _, k in ipairs(KINDS) do
-				local v = id ~= nil and BUFF[k][id] or nil
+				local v = id ~= nil and buff_of(k, id) or nil
 				if v ~= nil then
 					local cat = e.category or id
 					if (auras.all[k][cat] or 0) < v then
@@ -508,7 +592,8 @@ local function bomb_vuln(f)
 	return 1.5
 end
 local function bomb_imperil(f)
-	local cap = tonumber(WEAK.imperil) or 75
+	local own = server().own
+	local cap = tonumber(own ~= nil and own.imperil or WEAK.imperil) or 75
 	if f.tier ~= nil and TIER_VULN[f.tier] ~= nil then
 		return math.min(cap, f.tier == 1 and 50 or 200)
 	end
@@ -520,6 +605,7 @@ local SPELL_PEAK = 1.2
 
 -- Weapon `f` against creature profile `c` with damage type number `i`.
 local function one(c, f, i, ctx)
+	local rules = server().rules
 	local bit = BITS[i]
 	local im = f.imbued or 0
 	local b, formulas = skill_of(f, i)
@@ -568,12 +654,12 @@ local function one(c, f, i, ctx)
 			if f.cleave ~= nil and f.cleave < left then
 				left = f.cleave
 			end
-			if bit32.band(im, IGNORE_ALL_ARMOR) ~= 0 and left > RULES.ignore_all_armor then
-				left = RULES.ignore_all_armor
+			if bit32.band(im, IGNORE_ALL_ARMOR) ~= 0 and left > rules.ignore_all_armor then
+				left = rules.ignore_all_armor
 			end
 			al = al * left
 		end
-		if bit32.band(im, IGNORE_ALL_ARMOR) ~= 0 and RULES.ignore_all_armor <= 0 then
+		if bit32.band(im, IGNORE_ALL_ARMOR) ~= 0 and rules.ignore_all_armor <= 0 then
 			al = 0   -- stock ACE: armor is not looked at
 		end
 		s = s * armor_share(al)
@@ -590,7 +676,7 @@ local function one(c, f, i, ctx)
 		s = s * ((1 - chance) + chance * (1 + hard) / (1 - v / 2))
 	end
 	if f.slayer ~= nil and f.slayer ~= 0 and f.slayer == c.kind then
-		s = s * (f.slayerx or RULES.loot_slayer)
+		s = s * (f.slayerx or rules.loot_slayer)
 	end
 	return s
 end
@@ -776,11 +862,15 @@ end
 local FACTS_LIFE = 900
 local facts = {}
 local asked_at = -10
+forget = function()
+	facts = {}
+end
 local X_INT, X_FLOAT = 0x0D000000, 0x0A000000
 
 function M.facts(w)
 	local id = w.id
 	local t = now()
+	local rules, bombs = server().rules, server().bombs
 	local f = facts[id]
 	if f ~= nil and t >= f.at and t - f.at < FACTS_LIFE then
 		return f
@@ -823,7 +913,7 @@ function M.facts(w)
 	for _, sid in ipairs(a and a.spells or {}) do
 		if type(sid) == "number" and sid > 0 and sid < 0x80000000 then
 			for _, k in ipairs(KINDS) do
-				local v = BUFF[k][sid]
+				local v = buff_of(k, sid)
 				if v ~= nil then
 					local sp = magic.spell(sid)
 					local cat = sp ~= nil and sp.category or sid
@@ -839,7 +929,7 @@ function M.facts(w)
 	f.crit, f.critx = floats[147], floats[136]
 	local cleave = floats[155]
 	if cleave ~= nil then
-		if cleave < 1 and RULES.armor_cleave_as_is then
+		if cleave < 1 and rules.armor_cleave_as_is then
 			f.cleave = cleave
 		else
 			-- the game's own cleaving weapons: by the highest level among the weapon's spells (GetArmorCleavingMod)
@@ -857,7 +947,7 @@ function M.facts(w)
 		f.rtype, f.rmod = ints[263], floats[157] or 1
 	end
 	if ints[166] ~= nil and ints[166] ~= 0 then
-		f.slayer, f.slayerx = ints[166], floats[138] or WEAK.slayer[wcid] or RULES.loot_slayer
+		f.slayer, f.slayerx = ints[166], floats[138] or slayer_of(wcid) or rules.loot_slayer
 	end
 	f.skill = w:int(X_INT + 32)
 	if ints[159] ~= nil and (ints[158] == 1 or ints[158] == 2) then
@@ -874,15 +964,15 @@ function M.facts(w)
 		end
 		f.var = var
 		if f.kind == "missile" then
-			f.bomb = BOMBS ~= nil and wcid ~= nil and wcid >= BOMBS.first and wcid <= BOMBS.last or nil
+			f.bomb = bombs ~= nil and wcid ~= nil and wcid >= bombs.first and wcid <= bombs.last or nil
 			-- A launcher names the ammunition it takes in its public description (ammunition names its own kind
 			-- there too, and is told apart by its use, 3). An ACX thrown weapon or bomb names none there.
 			f.launcher = (w:int(X_INT + 17) or 0) ~= 0 and w:int(X_INT + 15) ~= 3 or nil
 			f.bonus = ints[204] or 0
-			if f.bomb and BOMBS.tier ~= nil then
+			if f.bomb and bombs.tier ~= nil then
 				-- its loot tier, where the server tells it
 				local ok, tier = pcall(function()
-					return w:did(BOMBS.tier)
+					return w:did(bombs.tier)
 				end)
 				f.tier = ok and tier or nil
 			end

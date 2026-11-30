@@ -559,7 +559,7 @@ def main():
         if shutil.which(tool) is None:
             die(f"`{tool}` (Lua 5.4) is not on the PATH; it checks the patched files and runs the tests")
     if not os.path.isfile(os.path.join(HERE, 'acxweak.lua')):
-        die("no acxweak.lua beside the script: make the creature catalog first (gen_weak.py)")
+        die("no acxweak.lua beside the script (the standard creature catalog, which ships with the kit)")
     if not os.path.isfile(os.path.join(src, 'plugin.toml')):
         die(f"{src} is not a Tank folder")
     for f in os.listdir(src):
@@ -569,10 +569,14 @@ def main():
     build = tempfile.mkdtemp(prefix='tank-build-')
     shutil.rmtree(build)
     shutil.copytree(src, build)
-    for extra in ('acx.lua', 'acxweak.lua'):
-        shutil.copy(os.path.join(HERE, extra), os.path.join(build, extra))
+    # the layer and its catalogs: the standard one, the list of servers with their own, and those
+    ours = ['acx.lua', 'acxweak.lua', 'acxservers.lua'] + sorted(
+        f for f in os.listdir(HERE) if re.fullmatch(r'acxweak_[a-z0-9_]+\.lua', f))
+    for extra in ours:
+        if os.path.isfile(os.path.join(HERE, extra)):
+            shutil.copy(os.path.join(HERE, extra), os.path.join(build, extra))
     counts = [0] * len(REWRITES)
-    luas = sorted(f for f in os.listdir(build) if f.endswith('.lua') and f not in ('acx.lua', 'acxweak.lua'))
+    luas = sorted(f for f in os.listdir(build) if f.endswith('.lua') and f not in ours)
     for name in luas:
         p = os.path.join(build, name)
         text = open(p).read()

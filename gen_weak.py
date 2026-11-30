@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""Write acxweak.lua: what the server knows of each creature that decides how hard a weapon or spell hits it.
+"""Make the catalogs the layer (acx.lua) scores weapons with, from an ACEmulator world database.
 
-    gen_weak.py [--docker CONTAINER | --host H --port P --user U] [--world ace_world] [--shard ace_shard]
-                [--server ace|acx] [--show NAME]
+    gen_weak.py [database] --standard                 writes acxweak.lua, the standard catalog
+    gen_weak.py [database] --world-name "My Server"   writes acxweak_my_server.lua, that server's own
+    [database] is  --docker CONTAINER  or  --host H --port P --user U  (password: the MYSQL_PWD environment variable)
+    other options: --world DB, --shard DB, --rules ace|acx, --show NAME
 
-Reads an ACEmulator world database with the `mysql` client: on this machine (--host, --port, --user; the password
-from the MYSQL_PWD environment variable), or inside a Docker container that runs the database (--docker; the
-container's own MYSQL_ROOT_PASSWORD is used). --server names whose rules the catalog carries for the layer (acx.lua,
-"Server rules"): `ace`, stock ACEmulator's (the default), or `acx`, Project ACX's. --show also prints what the
-catalog holds for the creatures of that name.
+The standard catalog is made once from stock ACEmulator world data (the ACE-World-16PY-Patches release) and ships with
+the kit: it knows the game's own creatures and spells, which every server has. A server with creatures, spells or
+rules of its own makes a catalog of its own with --world-name, run against its database: it holds only what differs
+from the standard catalog, and the layer uses it when the world's name begins with that name. acxservers.lua, the list
+of those catalogs, is rewritten each time.
 
-For each creature weenie, a profile of digits:
+A creature's profile is a string of digits:
     8 x 3 digits  its natural resistance to each damage type x 100 (ResistX, PropertyFloat 64-70 and 166; 1.0 when
                   absent; 9.99 at most): what DamageEvent and SpellProjectile multiply a hit by
     8 x 4 digits  its armor against each type: the average body part's base_Armor x ArmorModVsX (13-19 and 165; 1.0
@@ -19,14 +21,17 @@ For each creature weenie, a profile of digits:
                   cleaves and vulnerabilities the resistance
     the rest      its creature type (PropertyInt 2), which a slayer weapon is matched against; 0 when it has none
 in the order slash pierce blunt cold fire acid lightning nether. Creatures of one profile share it (`p`), each
-creature naming its profile by number (`c`).
+creature naming its profile by number (`c`). Creatures with no resistance and no armor in the data (NPCs, props)
+are left out.
 
-Also: `rules` (see --server); `buff`, the spells that raise a weapon's hit and by how much (d: damage, Blood Drinker and Blood Thirst; e: a
-caster's elemental damage, Spirit Drinker and Spirit Thirst; m: a launcher's modifier); `slayer`, the damage multiplier of each weapon weenie that has one (SlayerDamageBonus, PropertyFloat 138: the
-appraisal does not tell it), and `imperil`, the armor a Project ACX Nether bomb's Imperil takes off at that server's
-cap. Rerun after creature or spell data changes, then rerun patch_tank.py.
+Also in a catalog: `rules` (--rules: where the server's weapon rules differ from stock ACEmulator's; see acx.lua,
+"Server rules"); `buff`, the spells that raise a weapon's hit and by how much (d: damage, Blood Drinker and Blood
+Thirst; e: a caster's elemental damage, Spirit Drinker and Spirit Thirst; m: a launcher's modifier); `slayer`, the
+damage multiplier of each weapon weenie that has one (SlayerDamageBonus, PropertyFloat 138: the appraisal does not
+tell it); and for Project ACX `imperil`, the armor a Nether bomb's Imperil takes off at that server's cap.
+Run again after creature or spell data changes, then run patch_tank.py.
 """
-import argparse, os, subprocess, sys
+import argparse, os, re, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 T = ['slash', 'pierce', 'blunt', 'cold', 'fire', 'acid', 'lightning', 'nether']
 RES = [64, 65, 66, 68, 67, 69, 70, 166]      # in T's order
@@ -70,18 +75,11 @@ def armor_mod(al):
     k = 200.0 / 3.0
     return k / (al + k) if al > 0 else (1.0 - al / k if al < 0 else 1.0)
 
-def main():
-    global ARGS
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--docker', help='the Docker container that runs the database')
-    ap.add_argument('--host', default='127.0.0.1')
-    ap.add_argument('--port', default=3306, type=int)
-    ap.add_argument('--user', default='root')
-    ap.add_argument('--world', default='ace_world', help="the world database's name")
-    ap.add_argument('--shard', default='ace_shard', help="the shard database's name (Project ACX: its settings)")
-    ap.add_argument('--server', default='ace', choices=sorted(RULES), help='whose weapon rules the catalog carries')
-    ap.add_argument('--show', metavar='NAME', help='print the catalog\'s figures for creatures of this name')
-    ARGS = ap.parse_args()
+def num(v):
+    return ('%.3f' % v).rstrip('0').rstrip('.')
+
+def read_database():
+    """(rows: wcid -> profile, names: wcid -> name, slayers: wcid -> multiplier, buffs: kind -> {spell: value})"""
     rows, names = {}, {}
     for cols in query(ARGS.world, SQL):
         wcid, armor, floats, ctype, name = (cols + ['', ''])[:5]
@@ -94,22 +92,37 @@ def main():
         names[int(wcid)] = name
     if not rows:
         sys.exit("gen_weak: no creatures read")
+    slayers = {int(w): float(v) for w, v in query(ARGS.world, SLAYER_SQL)}
+    buffs = {'d': {}, 'e': {}, 'm': {}}
+    for sid, kind, val in query(ARGS.world, BUFF_SQL):
+        buffs[kind][int(sid)] = float(val)
+    return rows, names, slayers, buffs
+
+def read_catalog(path):
+    """What a catalog written by write_catalog holds: (rows, slayers, buffs)."""
+    text = open(path).read()
+    def block(name):
+        m = re.search(r'(?m)^%s=\{(.*?)^\},?$' % name, text, re.S) or re.search(r'%s=\{([^{}]*)\}' % name, text)
+        return m.group(1) if m else ''
+    profiles = re.findall(r'"(\d+)"', block('p'))
+    rows = {int(w): profiles[int(n) - 1] for w, n in re.findall(r'\[(\d+)\]=(\d+)', block('c'))}
+    slayers = {int(w): float(v) for w, v in re.findall(r'\[(\d+)\]=([\d.]+)', block('slayer'))}
+    buffs = {}
+    for kind in 'dem':
+        m = re.search(r'\b%s=\{([^{}]*)\}' % kind, re.search(r'buff=\{(.*?\})\s*,?\s*\},', text, re.S).group(1))
+        buffs[kind] = {int(s): float(v) for s, v in re.findall(r'\[(\d+)\]=([\d.]+)', m.group(1) if m else '')}
+    return rows, slayers, buffs
+
+def write_catalog(path, rows, slayers, buffs, head):
     profiles = sorted(set(rows.values()))
     index = {p: i + 1 for i, p in enumerate(profiles)}
-    slayers = [(int(w), float(v)) for w, v in query(ARGS.world, SLAYER_SQL)]
-    buffs = {'d': [], 'e': [], 'm': []}
-    for sid, kind, val in query(ARGS.world, BUFF_SQL):
-        buffs[kind].append((int(sid), float(val)))
-    # Project ACX's cap on a Nether bomb's Imperil; no such setting elsewhere, and none is needed there
-    cap = query(ARGS.shard, SETTING_SQL, must=False) if ARGS.server == 'acx' else []
-    level = max(1, min(6, int(cap[0][0]))) if cap and cap[0] and cap[0][0].strip().isdigit() else 3
-    with open(os.path.join(HERE, 'acxweak.lua'), 'w') as fh:
-        fh.write("-- Generated by gen_weak.py from the server's data: do not edit. See gen_weak.py for what each digit is.\n"
-                 "return {\nv=2,\nrules={%s},\nimperil=%d,\nslayer={" % (RULES[ARGS.server], IMPERIL[level - 1]))
-        fh.write(','.join('[%d]=%s' % (w, ('%.3f' % v).rstrip('0').rstrip('.')) for w, v in slayers))
+    with open(path, 'w') as fh:
+        fh.write("-- Generated by gen_weak.py from a server's world data: do not edit. See gen_weak.py for what each digit is.\n"
+                 "return {\nv=2,\n" + head + "slayer={")
+        fh.write(','.join('[%d]=%s' % (w, num(slayers[w])) for w in sorted(slayers)))
         fh.write('},\nbuff={')
         for kind in 'dem':
-            fh.write('%s={%s},' % (kind, ','.join('[%d]=%s' % (s, ('%.3f' % v).rstrip('0').rstrip('.')) for s, v in buffs[kind])))
+            fh.write('%s={%s},' % (kind, ','.join('[%d]=%s' % (s, num(buffs[kind][s])) for s in sorted(buffs[kind]))))
         fh.write('},\np={\n')
         for p in profiles:
             fh.write('"%s",\n' % p)
@@ -123,19 +136,72 @@ def main():
         if line:
             fh.write(','.join(line) + ',\n')
         fh.write('},\n}\n')
-    size = os.path.getsize(os.path.join(HERE, 'acxweak.lua'))
-    print(f"acxweak.lua: {len(rows)} creatures, {len(profiles)} profiles, {len(slayers)} slayer weapons, "
-          f"{sum(len(v) for v in buffs.values())} weapon buff spells, rules of {ARGS.server}, {size // 1024} KB")
+    return len(profiles)
+
+def write_servers():
+    """acxservers.lua: the servers' own catalogs lying beside this script."""
+    mods = sorted(f[:-4] for f in os.listdir(HERE) if re.fullmatch(r'acxweak_[a-z0-9_]+\.lua', f))
+    with open(os.path.join(HERE, 'acxservers.lua'), 'w') as fh:
+        fh.write("-- Generated by gen_weak.py: the catalogs of servers with creatures, spells or rules of their own.\n"
+                 "return { %s }\n" % ', '.join('"%s"' % m for m in mods))
+    return mods
+
+def show(rows, names, want):
+    for wcid in sorted(rows):
+        if want in names.get(wcid, '').lower():
+            p = rows[wcid]
+            res = [int(p[i * 3:i * 3 + 3]) / 100 for i in range(8)]
+            arm = [int(p[24 + i * 4:28 + i * 4]) for i in range(8)]
+            share = sorted(((r * armor_mod(a), t, r, a) for r, a, t in zip(res, arm, T)), reverse=True)
+            print(f"  {wcid} {names[wcid]} (creature type {p[56:]}): "
+                  + ', '.join(f"{t} {s:.2f} (resist {r:.2f}, armor {a})" for s, t, r, a in share))
+
+def main():
+    global ARGS
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    what = ap.add_mutually_exclusive_group(required=True)
+    what.add_argument('--standard', action='store_true', help='write acxweak.lua, the standard catalog')
+    what.add_argument('--world-name', metavar='NAME', help="write that server's own catalog: what differs from the standard one")
+    ap.add_argument('--docker', help='the Docker container that runs the database')
+    ap.add_argument('--host', default='127.0.0.1')
+    ap.add_argument('--port', default=3306, type=int)
+    ap.add_argument('--user', default='root')
+    ap.add_argument('--world', default='ace_world', help="the world database's name")
+    ap.add_argument('--shard', default='ace_shard', help="the shard database's name (Project ACX: its settings)")
+    ap.add_argument('--rules', default='ace', choices=sorted(RULES), help="whose weapon rules a server's own catalog carries")
+    ap.add_argument('--show', metavar='NAME', help='print the figures for creatures of this name')
+    ARGS = ap.parse_args()
+    rows, names, slayers, buffs = read_database()
+    standard = os.path.join(HERE, 'acxweak.lua')
+    if ARGS.standard:
+        n = write_catalog(standard, rows, slayers, buffs, '')
+        print(f"acxweak.lua: {len(rows)} creatures, {n} profiles, {len(slayers)} slayer weapons, "
+              f"{sum(len(v) for v in buffs.values())} weapon buff spells, {os.path.getsize(standard) // 1024} KB")
+    else:
+        if not os.path.isfile(standard):
+            sys.exit("gen_weak: no acxweak.lua beside the script to compare with (the standard catalog ships with the kit)")
+        base_rows, base_slayers, base_buffs = read_catalog(standard)
+        own_rows = {w: p for w, p in rows.items() if base_rows.get(w) != p}
+        own_slayers = {w: v for w, v in slayers.items() if abs(base_slayers.get(w, -1) - v) > 0.0005}
+        own_buffs = {k: {s: v for s, v in buffs[k].items() if abs(base_buffs[k].get(s, -1) - v) > 0.0005} for k in 'dem'}
+        head = 'world="%s",\nrules={%s},\n' % (ARGS.world_name.replace('\\', '').replace('"', ''), RULES[ARGS.rules])
+        if ARGS.rules == 'acx':
+            # Project ACX's cap on a Nether bomb's Imperil
+            cap = query(ARGS.shard, SETTING_SQL, must=False)
+            level = max(1, min(6, int(cap[0][0]))) if cap and cap[0] and cap[0][0].strip().isdigit() else 3
+            head += 'imperil=%d,\n' % IMPERIL[level - 1]
+        slug = re.sub(r'[^a-z0-9]+', '_', ARGS.world_name.lower()).strip('_')
+        if not slug:
+            sys.exit("gen_weak: --world-name needs letters or digits")
+        path = os.path.join(HERE, 'acxweak_%s.lua' % slug)
+        write_catalog(path, own_rows, own_slayers, own_buffs, head)
+        changed = sum(1 for w in own_rows if w in base_rows)
+        print(f"{os.path.basename(path)}: for worlds named \"{ARGS.world_name}...\": {len(own_rows) - changed} creatures of its own, "
+              f"{changed} changed from the standard, {len(own_slayers)} slayer weapons, "
+              f"{sum(len(v) for v in own_buffs.values())} buff spells, rules of {ARGS.rules}, {os.path.getsize(path) // 1024} KB")
+    print("acxservers.lua:", ', '.join(write_servers()) or '(none)')
     if ARGS.show:
-        want = ARGS.show.lower()
-        for wcid in sorted(rows):
-            if want in names[wcid].lower():
-                p = rows[wcid]
-                res = [int(p[i * 3:i * 3 + 3]) / 100 for i in range(8)]
-                arm = [int(p[24 + i * 4:28 + i * 4]) for i in range(8)]
-                share = sorted(((r * armor_mod(a), t, r, a) for r, a, t in zip(res, arm, T)), reverse=True)
-                print(f"  {wcid} {names[wcid]} (creature type {p[56:]}): "
-                      + ', '.join(f"{t} {s:.2f} (resist {r:.2f}, armor {a})" for s, t, r, a in share))
+        show(rows, names, ARGS.show.lower())
 
 if __name__ == '__main__':
     main()
