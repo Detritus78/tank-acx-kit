@@ -39,7 +39,7 @@ A monster that is not on the list (a server's custom creature) is still fought w
 weapon itself has; only the weakness part is missing for that monster.
 
 Servers with custom monsters can add them. That is a job for the server's admin, done once, and players then get
-it in the same download: see [SERVERS.md](SERVERS.md). Project ACX's rules and range monsters are already included.
+it in the same download: see [SERVERS.md](SERVERS.md).
 
 ## Status
 
