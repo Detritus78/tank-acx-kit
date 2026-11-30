@@ -25,6 +25,7 @@ Built on Tank 0.3.0, for Pyreal 0.4.1.
 | Spell element | With Damage `auto`, the first element on a fixed list | The element the monster is weakest to |
 | Shield | Only beside a melee weapon, and only when named as Offhand | Also beside a thrown weapon, taken from your weapon list |
 | Two monsters of one name | When one dies the other can be ignored | Each corpse is matched to the right monster |
+| Armor banes | Each one cast on every piece in turn | Each one cast once for all your armor |
 
 To have Tank choose weapons, add them to the weapon list on the Items page. With that list empty it uses your single
 Weapon setting, as before.
