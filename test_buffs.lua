@@ -1,11 +1,12 @@
 -- Tests of the armor's banes cast once (patch_tank.py's BUFFS_PRE), run on a built buffs.lua with the client mocked:
 --     lua test_buffs.lua BUILD/buffs.lua
 -- The mock server does what ACEmulator does: a bane cast on the character lands on every enchantable piece worn, one
--- cast on a piece lands on that piece, and a piece that cannot be enchanted refuses it.
+-- cast on a piece lands on that piece, and a piece that cannot be enchanted refuses it. Appraisals asked for are
+-- counted: the armor's banes ask for none.
 local path = assert(arg[1], "usage: lua test_buffs.lua BUILD/buffs.lua")
 
 local ME = 0x50000001
-local now, casts, lines, worn, state, redirects, refuse_self, no_buff = 0, {}, {}, {}, {}, true, nil, {}
+local now, casts, lines, worn, state, no_buff, asked, said_cast = 0, {}, {}, {}, {}, {}, 0, {}
 os.clock = function() return now end
 
 local FAMILIES = {}
@@ -15,7 +16,8 @@ local function future(...)
 end
 pawait = function(f) return f() end
 __acx = { ipairs = ipairs, pawait = pawait, await = pawait, sleep = function() end, find = function() return {} end,
-	items = function() return worn end, breathe = function() end }
+	items = function() return worn end, breathe = function() end,
+	enchantments = function() return game.player.enchantments end, skills = function() return game.player.skills end }
 
 package.preload["settings"] = function()
 	local v = { BuffItems = true, EnableBuffing = true, MaxSpellLevel = 8, ["SpellDiffExcessThreshold-Buff"] = 20,
@@ -42,11 +44,8 @@ magic = {
 	cast = function(id, target)
 		table.insert(casts, { id = id, target = target })
 		if target == ME then
-			if refuse_self then return future(false, "refused (0x03FF)") end
-			if redirects then
-				for _, it in ipairs(worn) do
-					if it.enchantable then state[it.id][id] = true end
-				end
+			for _, it in ipairs(worn) do
+				if it.wielder == ME and it.enchantable then state[it.id][id] = true end
 			end
 			return future(true)
 		end
@@ -61,6 +60,7 @@ magic = {
 	end,
 }
 act = { appraise = function(id)
+	asked = asked + 1
 	for _, it in ipairs(worn) do
 		if it.id == id then
 			it.seen = {}
@@ -74,9 +74,8 @@ game = { player = { id = ME, enchantments = {} }, player_int = function() return
 	inventory = { items = function() return worn end } }
 
 local function wear(n, unenchantable)
-	worn, state, casts, lines, no_buff = {}, {}, {}, {}, {}
+	worn, state, casts, lines, no_buff, asked, said_cast = {}, {}, {}, {}, {}, 0, {}
 	store.character = {}
-	redirects, refuse_self = true, nil
 	for i = 1, n do
 		local it = { id = 0x80000000 + i, name = "Piece " .. i, class = "Armor", wielder = ME, seen = {},
 			enchantable = not (unenchantable and unenchantable[i]) }
@@ -103,7 +102,8 @@ local function run()
 		now = now + 1
 		local w = B.needed(false)
 		if w then
-			B.cast(w)
+			local _, line = B.cast(w)
+			table.insert(said_cast, tostring(line))
 		elseif B.step == nil and B.force == nil then
 			return
 		end
@@ -140,21 +140,23 @@ local function check(what, ok)
 	if ok then passed = passed + 1 else failed = failed + 1; print("FAIL: " .. what) end
 end
 
--- 1. Nine pieces: eight casts, all on the character, every piece covered and noted
+-- 1. Nine pieces: eight casts, all on the character, every piece covered and noted, nothing appraised
 wear(9); fresh(); run()
 check("nine pieces: 8 casts", #casts == 8)
 check("nine pieces: all on the character", count(function(c) return c.target == ME end) == 8)
 check("nine pieces: every piece has all eight", covered())
+check("nine pieces: no appraisal asked for", asked == 0)
 local noted = 0
 for _ in pairs(store.character.tank_item_buffs or {}) do noted = noted + 1 end
 check("nine pieces: 72 notes kept (9 x 8)", noted == 72)
-check("nine pieces: the log says 'on all your armor'", said("on all your armor confirmed"))
+check("nine pieces: the cast is told as 'on all your armor'", string.find(said_cast[1] or "", "on all your armor", 1, true) ~= nil)
+check("nine pieces: nothing said of an appraisal", not said("in its appraisal"))
 casts = {}; now = now + 60; run()
 check("nine pieces: nothing cast again a minute later", #casts == 0)
 casts = {}; now = now + 3600; run()
 check("nine pieces: an hour later, 8 casts again", #casts == 8 and count(function(c) return c.target == ME end) == 8)
 
--- 2. The first piece cannot be enchanted: still eight casts, shown by another piece
+-- 2. The first piece cannot be enchanted: still eight casts, none twice
 wear(6, { [1] = true }); fresh(); run()
 check("unenchantable first piece: 8 casts", #casts == 8)
 check("unenchantable first piece: none cast twice", not said("casting it again"))
@@ -171,22 +173,16 @@ B.start_force(); run()
 check("force buff: 8 casts", #casts == 8)
 check("force buff: said done", said("force buff: done, 8 buffs cast"))
 
--- 5. A server that does not spread the cast: three tries, then piece by piece (as stock Tank)
-wear(3); fresh(); redirects = false; run()
-check("no spreading: three casts on the character", count(function(c) return c.target == ME end) == 3)
-check("no spreading: then each piece, 3 x 8", count(function(c) return c.target ~= ME end) == 24)
-check("no spreading: said so", said("armor is buffed piece by piece"))
-check("no spreading: every piece covered", covered())
-
--- 6. The cast on the character refused: piece by piece at once
-wear(3); fresh(); refuse_self = true; run()
-check("refused: one cast on the character", count(function(c) return c.target == ME end) == 1)
-check("refused: then each piece, 3 x 8", count(function(c) return c.target ~= ME end) == 24)
-check("refused: every piece covered", covered())
-
--- 7. Half an hour later the one cast is tried again
-casts = {}; refuse_self = nil; now = now + 4000; run()
-check("later: back to 8 casts on the character", #casts == 8 and count(function(c) return c.target == ME end) == 8)
+-- 5. A shield taken up later: eight casts for it, and none when it is put away and taken up again
+wear(5); fresh(); run(); casts = {}
+local shield = { id = 0x80000200, name = "Shield", class = "Armor", wielder = ME, seen = {}, enchantable = true }
+shield.appraisal = function(self) return { spells = self.seen } end
+state[shield.id] = {}
+table.insert(worn, shield); now = now + 5; run()
+check("shield taken up: 8 casts", #casts == 8 and count(function(c) return c.target == ME end) == 8)
+check("shield taken up: it has all eight", covered())
+casts = {}; shield.wielder = 0; now = now + 5; run(); shield.wielder = ME; now = now + 5; run()
+check("shield put away and taken up again: nothing cast", #casts == 0)
 
 print(string.format("%d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)

@@ -29,7 +29,9 @@ local RAW = 6        -- a loop turn holding a plain host object: its body's read
 local ITER = 0.25    -- any other loop turn
 local FIND = 20      -- a search of the world, and SNAP a read of the inventory, before what they find
 local SNAP = 30
-local LIMIT = 900
+local BIG = 40      -- a read that brings a whole table from the host (the character's enchantments or skills, an
+local EACH = 2      -- item's appraisal): the call, and each entry it brings
+local LIMIT = 700
 local TTL = 0.25     -- seconds of frame time a snapshot lives when nothing ends it sooner
 
 local real_sleep = task.sleep
@@ -42,7 +44,8 @@ local inv, inv_at = nil, -1
 local frame = -1     -- the frame time last seen: a new one is a new entry
 local work = 0
 
-local S = { ticks = 0, pauses = 0, max = 0, stuck = 0, stuck_max = 0, reads = 0, kept = 0, calls = 0, snaps = 0,
+local heavy          -- counts such a read (below, with the pauses)
+local S = { ticks = 0, pauses = 0, max = 0, stuck = 0, stuck_max = 0, reads = 0, kept = 0, calls = 0, snaps = 0, big = 0,
 	finds = 0, items = 0 }
 local lines, wrote_at = {}, -1
 
@@ -74,8 +77,13 @@ meta.__index = function(p, k)
 		local w = counted[v]
 		if w == nil then
 			local f = v
+			local whole = k == "appraisal" or k == "properties"
 			w = function(...)
-				work = work + HOST
+				if whole then
+					heavy(40)
+				else
+					work = work + HOST
+				end
 				S.calls = S.calls + 1
 				return f(...)
 			end
@@ -141,6 +149,43 @@ local function now()
 		work = 0
 	end
 	return t
+end
+
+-- A read that brings a whole table of about `n` entries from the host. It is counted before it is made, and the
+-- task pauses first when the count would pass the limit, so the read falls in a fresh entry.
+heavy = function(n)
+	local cost = BIG + EACH * (n or 0)
+	if work > 0 and work + cost > LIMIT then
+		pause()
+	end
+	work = work + cost
+	S.big = S.big + 1
+end
+
+-- `game.player.enchantments` and `game.player.skills`: the bindings read each once an entry and keep it, so each is
+-- counted once a frame, at the size it last had.
+local ench_n, ench_frame, skills_n, skills_frame = 60, -1, 55, -1
+function M.enchantments()
+	if now() ~= ench_frame then
+		heavy(ench_n)
+		ench_frame = now()
+	end
+	local list = game.player.enchantments
+	if type(list) == "table" then
+		ench_n = #list
+	end
+	return list
+end
+function M.skills()
+	if now() ~= skills_frame then
+		heavy(skills_n)
+		skills_frame = now()
+	end
+	local list = game.player.skills
+	if type(list) == "table" then
+		skills_n = #list
+	end
+	return list
 end
 
 -- `task.sleep`, `pawait` and `await`: what was kept is dropped before the wait (a handler running meanwhile reads
@@ -248,14 +293,14 @@ function M.report(span)
 	local saved = S.kept
 	local line = string.format(
 		"%s %s: %.0f s, %d ticks, %d pauses (most work between two %.0f of %d), %d items, %d snapshots, %d finds, "
-			.. "%d property reads + %d method calls to the host, %d reads answered from the snapshot; could not pause %d times (most work then %.0f)",
+			.. "%d property reads + %d method calls + %d whole-table reads to the host, %d reads answered from the snapshot; could not pause %d times (most work then %.0f)",
 		os.date("%H:%M:%S"), tostring(game.player.name), span or 0, S.ticks, S.pauses, S.max, LIMIT, S.items, S.snaps,
-		S.finds, S.reads, S.calls, saved, S.stuck, S.stuck_max)
+		S.finds, S.reads, S.calls, S.big, saved, S.stuck, S.stuck_max)
 	table.insert(lines, line)
 	while #lines > 60 do
 		table.remove(lines, 1)
 	end
-	S.ticks, S.pauses, S.max, S.stuck, S.stuck_max, S.reads, S.kept, S.calls, S.snaps, S.finds = 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+	S.ticks, S.pauses, S.max, S.stuck, S.stuck_max, S.reads, S.kept, S.calls, S.snaps, S.finds, S.big = 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 	pcall(function()
 		-- one file a character: two clients share the data folder, and each would write over the other's
 		local who = string.gsub(tostring(game.player.name), "[^%w]", "")
@@ -472,8 +517,7 @@ local function base_skill(id)
 	local t = now()
 	if skills == nil or t - skills_at > 5 or t < skills_at then
 		skills, skills_at = {}, t
-		work = work + HOST
-		for _, sk in ipairs(game.player.skills or {}) do
+		for _, sk in ipairs(M.skills() or {}) do
 			if sk.id ~= nil then
 				skills[sk.id] = tonumber(sk.base) or tonumber(sk.current) or 0
 			end
@@ -527,8 +571,7 @@ local function player_auras()
 	local t = now()
 	if auras == nil or t - auras_at > 3 or t < auras_at then
 		auras, auras_at = { timed = { d = {}, e = {}, m = {} }, all = { d = {}, e = {}, m = {} } }, t
-		work = work + HOST
-		for _, e in ipairs(game.player.enchantments or {}) do
+		for _, e in ipairs(M.enchantments() or {}) do
 			local id = e.spell
 			for _, k in ipairs(KINDS) do
 				local v = id ~= nil and buff_of(k, id) or nil
@@ -881,15 +924,19 @@ function M.facts(w)
 	end
 	-- Always asked for anew where it can be: an appraisal tells a weapon's damage with the buffs on it at that
 	-- moment, so one from some earlier time cannot be told from the weapon's own figures.
-	local a = w:appraisal()
+	local a = nil
 	local asked = false
 	if coroutine.isyieldable() then
 		asked_at = t
 		local ok, v = M.pawait(act.appraise(id))
+		heavy(40)   -- the answer is a whole appraisal
 		if ok and type(v) == "table" then
 			a = v
 		end
 		asked = true
+	end
+	if a == nil then
+		a = w:appraisal()
 	end
 	local ints, floats = a and a.ints or {}, a and a.floats or {}
 	local class = w.class

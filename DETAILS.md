@@ -81,4 +81,4 @@ expects in Tank has moved.
 | `acxweak_<server>.lua`, `acxservers.lua` | A server's own monsters and rules, and the list of those files |
 | `gen_weak.py` | Makes those lists from a world database |
 | `patch_tank.py` | Applies the kit to an untouched Tank and installs it |
-| `test_acx.lua`, `test_weak.lua`, `test_weak_server.lua` | The tests and their fixed samples |
+| `test_acx.lua`, `test_buffs.lua`, `test_weak.lua`, `test_weak_server.lua` | The tests and their fixed samples |

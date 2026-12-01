@@ -28,6 +28,8 @@ REWRITES = [
     (r'(?<![\w.:])pawait\(', '__acx.pawait(', 50),
     (r'(?<![\w.:])await\(', '__acx.await(', 0),
     (r'(?<![\w.:])task\.sleep\(', '__acx.sleep(', 20),
+    (r'game\.player\.enchantments', '__acx.enchantments()', 5),
+    (r'game\.player\.skills', '__acx.skills()', 8),
 ]
 
 HEADER = '__acx = __acx or require("acx")   -- ACX: the time-budget layer every call below goes through (acx.lua)\n'
@@ -413,9 +415,9 @@ end
 # The same for buffs.lua: the armor's banes and Impenetrability, cast once. On ACEmulator one of these cast on yourself
 # lands on every piece of armor and clothing and the shield you wear that can be enchanted (ACE.Server,
 # WorldObject_Magic.cs, TryCastItemEnchantment_WithRedirects). Stock Tank casts each on every piece in turn (eight
-# spells on nine pieces is 72 casts); here each is cast once on the character and noted for every piece. Should a cast
-# on the character be refused, or show on no piece three times running, the armor is buffed piece by piece, as stock
-# Tank does, for half an hour.
+# spells on nine pieces is 72 casts) and appraises the piece after each to see it took. Here each is cast once on the
+# character, as a player does, counted done when the cast ends well, and noted for every piece worn; nothing is
+# appraised.
 BUFFS_PRE = [
     ('next_item: one cast for all the armor',
      '''			local w = fams and check(it, fams)
@@ -425,35 +427,25 @@ BUFFS_PRE = [
 ''',
      '''			local w = fams and check(it, fams)
 			if w ~= nil then
-				if fams == B.ARMOR and os.clock() >= (B.acx_piecewise or 0) then
+				if fams == B.ARMOR then
 					-- ACX: cast once on the character, for every armor piece worn
 					w.self_all = true
 					w.armor = {}
 					for _, a in ipairs(game.inventory.items()) do
 						if a.wielder == me and a.class == "Armor" and not S.listed("NoBuffItems", a.name) then
-							table.insert(w.armor, a)
+							table.insert(w.armor, a.id)
 						end
 					end
 				end
 				return w
 			end
 '''),
-    ('confirmed: shown by any piece',
+    ('confirmed: done when the cast ended well',
      '''		local lv = cat and item_levels(st.item)[cat]
 ''',
      '''		if st.self_all then
-			-- ACX: cast on the character, it shows on any piece that took it (looked for twice a second)
-			if st.looked ~= nil and os.clock() - st.looked < 0.5 then
-				return false
-			end
-			for _, a in ipairs(st.armor) do
-				local l = cat and item_levels(a)[cat]
-				if l ~= nil and l >= (st.spell.level or 0) then
-					return true
-				end
-			end
-			st.looked = os.clock()
-			return false
+			-- ACX: cast on the character, the server puts it on every piece worn: nothing is appraised
+			return true
 		end
 		local lv = cat and item_levels(st.item)[cat]
 '''),
@@ -470,44 +462,23 @@ BUFFS_PRE = [
 			B.force.done[st.key] = true
 			B.force.cast = B.force.cast + 1
 		end
+		if st.item ~= nil then
 ''',
      '''			log[st.key] = item_entry(spells.duration(st.spell.id))
 			-- ACX: the one cast covered every armor piece
-			for _, a in ipairs(st.armor or {}) do
-				log[tostring(a.id) .. ":" .. st.family] = item_entry(spells.duration(st.spell.id))
+			for _, id in ipairs(st.armor or {}) do
+				log[tostring(id) .. ":" .. st.family] = item_entry(spells.duration(st.spell.id))
 			end
 			store.character.tank_item_buffs = log
 		end
 		if B.force ~= nil then
 			B.force.done[st.key] = true
-			for _, a in ipairs(st.armor or {}) do
-				B.force.done[tostring(a.id) .. ":" .. st.family] = true
+			for _, id in ipairs(st.armor or {}) do
+				B.force.done[tostring(id) .. ":" .. st.family] = true
 			end
 			B.force.cast = B.force.cast + 1
 		end
-'''),
-    ('carry_on: shown on no piece',
-     '''		B.note("buff: %s: no effect showed; casting it again", label(st))
-''',
-     '''		if st.self_all then
-			-- ACX: cast on the character three times and on no piece: the armor is buffed piece by piece for a while
-			st.no_show = (st.no_show or 0) + 1
-			if st.no_show >= 3 then
-				B.note("buff: %s: it showed on no piece; armor is buffed piece by piece for half an hour", label(st))
-				B.acx_piecewise = os.clock() + 1800
-				B.step = nil
-				return nil
-			end
-		end
-		B.note("buff: %s: no effect showed; casting it again", label(st))
-'''),
-    ('carry_on: skipped for every piece',
-     '''		skipped[st.key] = os.clock() + 300
-''',
-     '''		skipped[st.key] = os.clock() + 300
-		for _, a in ipairs(st.armor or {}) do
-			skipped[tostring(a.id) .. ":" .. st.family] = skipped[st.key]
-		end
+		if st.item ~= nil and not st.self_all then
 '''),
     ('cast: on the character',
      '''	local target = w.item and w.item.id or nil
@@ -517,52 +488,16 @@ BUFFS_PRE = [
 		target = game.player.id   -- ACX: the server puts it on every piece worn
 	end
 '''),
-    ('cast: each piece asked until one shows it',
+    ('cast: nothing appraised',
      '''		if w.item ~= nil then
 			-- The item's appraisal shows its enchantments.
 			act.appraise(w.item.id)
 		end
 ''',
-     '''		if w.self_all then
-			-- ACX: the pieces are asked in turn until one shows it (a piece that cannot be enchanted never will)
-			for _, a in ipairs(w.armor) do
-				pawait(act.appraise(a.id))
-				w.looked = nil
-				if confirmed(w) then
-					break
-				end
-			end
-		elseif w.item ~= nil then
+     '''		if w.item ~= nil and not w.self_all then
 			-- The item's appraisal shows its enchantments.
 			act.appraise(w.item.id)
 		end
-'''),
-    ('cast: refused by the server',
-     '''		skipped[w.key] = os.clock() + 600
-''',
-     '''		if w.self_all and (code == 0x03FF or code == 0x0403) then
-			-- ACX: not taken cast on the character: the armor is buffed piece by piece for a while
-			B.acx_piecewise = os.clock() + 1800
-			B.step = nil
-			return false, string.format("%s: not taken cast on yourself (%s); armor is buffed piece by piece for half an hour",
-				label(w), tostring(why))
-		end
-		skipped[w.key] = os.clock() + 600
-		for _, a in ipairs(w.armor or {}) do
-			skipped[tostring(a.id) .. ":" .. w.family] = skipped[w.key]
-		end
-'''),
-    ('cast: refused by the client',
-     '''		skipped[w.key] = os.clock() + 120
-''',
-     '''		if w.self_all then
-			-- ACX: the client will not cast it on the character: the armor is buffed piece by piece for a while
-			B.acx_piecewise = os.clock() + 1800
-			B.step = nil
-			return false, string.format("%s: the client will not cast it on yourself (%s); armor is buffed piece by piece for half an hour",
-				label(w), tostring(why))
-		end
-		skipped[w.key] = os.clock() + 120
 '''),
 ]
 
